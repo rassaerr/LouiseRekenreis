@@ -194,13 +194,13 @@
     <section class="intro">
       <p class="eyebrow">Een avontuur vol tafels</p>
       <h1>Allemaal <span>aan boord!</span></h1>
-      <p>De sterrenexpress heeft rekenkracht nodig. Reis langs vijf bijzondere werelden en verzamel vonkjes met elke tafel die je oplost. Klaar voor vertrek?</p>
+      <p>De sterrenexpress heeft rekenkracht nodig. Reis langs zes bijzondere werelden en verzamel vonkjes met elke tafel die je oplost. Klaar voor vertrek?</p>
     </section>
 
     <main class="layout">
       <aside class="panel map" aria-labelledby="mapTitle">
-        <div class="section-heading"><h2 id="mapTitle">Jouw reiskaart</h2><span>5 missies</span></div>
-        <p class="map-intro">Kies zelf waar je naartoe gaat. Elke missie telt 10 sommen. <span class="swipe-hint">Veeg voor meer missies →</span></p>
+        <div class="section-heading"><h2 id="mapTitle">Jouw reiskaart</h2><span>6 missies</span></div>
+        <p class="map-intro">Begin met alle tafels of kies zelf een missie. De startmissie telt 15 sommen, de andere 10. <span class="swipe-hint">Veeg voor meer missies →</span></p>
         <nav id="missionList" class="mission-list" aria-label="Kies een missie"></nav>
         <form id="tableForm" class="custom" novalidate>
           <label for="tableChoice">✏️ Mijn eigen tafel</label>
@@ -255,7 +255,7 @@
           </div>
           <p class="storage-message" id="storageMessage" role="status" hidden></p>
           <p class="footer-note">Geen haast: probeer, ontdek en vraag gerust een tip. ✨<br>
-            Maak de missie af voor 1 ster; vanaf 7 sommen meteen goed krijg je 2 sterren, vanaf 9 zelfs 3.</p>
+            <span id="scoringNote"></span></p>
         </div>
       </section>
     </main>
@@ -263,6 +263,12 @@
 
   <script>
     const missions = [
+      { id: 6, title: 'Sterrenstart', icon: '🌟', color: '#ffe2a9', tables: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], intro: true, beats: [
+        'Maak de sterrenexpress klaar voor vertrek met alle tafels!',
+        'De eerste vonkjes branden. De sterrenexpress komt op gang!',
+        'Nog even door: de moeilijkere tafels geven extra rekenkracht.',
+        'Alle tafels zijn aan bod gekomen. Klaar voor de volgende missie!'
+      ] },
       { id: 1, title: 'Sokkenmissie', icon: '🧦', color: '#edc2dd', tables: [2, 3, 4], beats: [
         'De ruimtesokken zijn door elkaar gewaaid. Help ze weer in paren!',
         'De eerste sokken springen vrolijk bij elkaar. Welke horen nog samen?',
@@ -323,6 +329,7 @@
     const againButton = document.getElementById('againButton');
     const nextMissionButton = document.getElementById('nextMissionButton');
     const storageMessage = document.getElementById('storageMessage');
+    const scoringNote = document.getElementById('scoringNote');
     let storageAvailable = true;
     let progress = loadProgress();
     let currentMission;
@@ -373,21 +380,40 @@
       return items;
     }
 
-    function generateQuestions(tables) {
+    function generateQuestions(mission) {
       const pool = [];
-      for (const table of tables) {
+      for (const table of mission.tables) {
         for (let multiplier = 1; multiplier <= 10; multiplier++) {
           pool.push({ table, multiplier, answer: table * multiplier });
         }
       }
-      return shuffle(pool).slice(0, 10);
+      function takeQuestion(eligible) {
+        const candidates = pool.filter(eligible);
+        const weights = candidates.map(item =>
+          ([4, 6, 7, 8, 9].includes(item.table) ? 2 : 1) *
+          (item.multiplier >= 6 && item.multiplier <= 9 ? 3 : 1));
+        let choice = Math.random() * weights.reduce((sum, weight) => sum + weight, 0);
+        let index = 0;
+        while (choice >= weights[index]) choice -= weights[index++];
+        const item = candidates[index];
+        pool.splice(pool.indexOf(item), 1);
+        return item;
+      }
+      if (mission.intro) {
+        const selected = mission.tables.map(table => takeQuestion(item => item.table === table));
+        for (const table of [4, 6, 7, 8, 9]) {
+          selected.push(takeQuestion(item => item.table === table));
+        }
+        return shuffle(selected);
+      }
+      return Array.from({ length: 10 }, () => takeQuestion(() => true));
     }
 
     function answerOptions(item) {
       const options = new Set([item.answer]);
       const candidates = shuffle([
         item.answer - item.table, item.answer + item.table,
-        item.answer - 1, item.answer + 1, item.answer - 2, item.answer + 2
+        item.answer - 1, item.answer + 1, item.answer - 2, item.answer + 2, item.answer + 3
       ]);
       for (const value of candidates) {
         if (value > 0 && value <= 100) options.add(value);
@@ -406,7 +432,7 @@
         const best = progress[`mission-${mission.id}`];
         const badge = Number.isInteger(best) && best >= 1 && best <= 3 ? `⭐ ${best}/3` : '→';
         button.innerHTML = `<span class="mission-icon" style="--mission-color:${mission.color}" aria-hidden="true">${mission.icon}</span>
-          <span class="mission-copy"><strong>${mission.title}</strong><small>Tafels ${mission.tables.join(', ')}</small></span>
+          <span class="mission-copy"><strong>${mission.title}</strong><small>${mission.intro ? 'Alle tafels · 15 sommen' : `Tafels ${mission.tables.join(', ')}`}</small></span>
           <span class="mission-badge">${badge}</span>`;
         button.addEventListener('click', () => startMission(mission));
         missionList.appendChild(button);
@@ -425,7 +451,7 @@
       progressLabel.textContent = `${current} / ${questions.length}`;
       progressTrack.setAttribute('aria-valuenow', String(current));
       progressFill.style.width = `${current / questions.length * 100}%`;
-      const beat = current === questions.length ? 3 : current >= 6 ? 2 : current >= 3 ? 1 : 0;
+      const beat = current === questions.length ? 3 : current >= questions.length * 0.6 ? 2 : current >= questions.length * 0.3 ? 1 : 0;
       missionStory.textContent = currentMission.beats[beat];
       trail.replaceChildren();
       for (let i = 0; i < questions.length; i++) {
@@ -440,16 +466,18 @@
       clearTimeout(nextTimerId);
       nextTimerId = null;
       currentMission = mission;
-      questions = generateQuestions(mission.tables);
+      questions = generateQuestions(mission);
       current = 0;
       firstTryCount = 0;
       review = [];
       tableError.textContent = '';
-      missionNumber.textContent = mission.id ? `Missie ${mission.id} · tafels ${mission.tables.join(', ')}` : 'Vrij oefenen';
+      missionNumber.textContent = mission.id ? `Missie ${missions.indexOf(mission) + 1} · ${mission.intro ? 'alle tafels' : `tafels ${mission.tables.join(', ')}`}` : 'Vrij oefenen';
       missionTitle.textContent = mission.title;
       missionEmoji.textContent = mission.icon;
       questionCard.hidden = false;
       resultCard.hidden = true;
+      progressTrack.setAttribute('aria-valuemax', String(questions.length));
+      scoringNote.textContent = `Maak de missie af voor 1 ster; vanaf ${Math.ceil(questions.length * 0.7)} sommen meteen goed krijg je 2 sterren, vanaf ${Math.ceil(questions.length * 0.9)} zelfs 3.`;
       renderMissions();
       updateProgress();
       showQuestion();
@@ -519,7 +547,7 @@
     }
 
     function finishMission(restoreFocus) {
-      const stars = firstTryCount >= 9 ? 3 : firstTryCount >= 7 ? 2 : 1;
+      const stars = firstTryCount >= Math.ceil(questions.length * 0.9) ? 3 : firstTryCount >= Math.ceil(questions.length * 0.7) ? 2 : 1;
       const key = currentMission.id ? `mission-${currentMission.id}` : `table-${currentMission.tables[0]}`;
       const previous = progress[key];
       progress[key] = Number.isInteger(previous) && previous >= 1 && previous <= 3 ? Math.max(previous, stars) : stars;
@@ -527,11 +555,11 @@
       renderMissions();
       questionCard.hidden = true;
       resultCard.hidden = false;
-      resultText.textContent = `Je verzamelde alle 10 vonkjes! ${firstTryCount} van de 10 sommen lukten meteen.`;
+      resultText.textContent = `Je verzamelde alle ${questions.length} vonkjes! ${firstTryCount} van de ${questions.length} sommen lukten meteen.`;
       resultStars.textContent = '⭐'.repeat(stars);
       resultStars.setAttribute('aria-label', `${stars} van de 3 sterren verdiend`);
       reviewText.textContent = review.length ? `Nog eens bekijken: ${review.join(' · ')}` : 'Wat knap: alle sommen lukten meteen!';
-      nextMissionButton.hidden = !currentMission.id || currentMission.id === missions.length;
+      nextMissionButton.hidden = !currentMission.id || missions.indexOf(currentMission) === missions.length - 1;
       if (restoreFocus) resultCard.focus({ preventScroll: true });
     }
 
@@ -557,7 +585,7 @@
     hintButton.addEventListener('click', showHint);
     againButton.addEventListener('click', () => startMission(currentMission));
     nextMissionButton.addEventListener('click', () => {
-      const next = missions.find(mission => mission.id === currentMission.id + 1);
+      const next = missions[missions.indexOf(currentMission) + 1];
       if (next) startMission(next);
     });
 

@@ -72,16 +72,16 @@ async function main() {
       }
       throw new Error(`Timed out waiting for ${expression}`);
     };
-    const playRound = async wrongCount => {
+    const playRound = async (wrongCount, total = 10) => {
       const firstStory = await evaluate("missionStory.textContent");
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < total; i++) {
         const state = await evaluate(`(() => {
           const [table, multiplier] = question.textContent.match(/\\d+/g).map(Number);
           return { table, multiplier, options: [...answers.children].map(button => Number(button.textContent)),
             number: questionNumber.textContent, progress: progressLabel.textContent };
         })()`);
-        assert.equal(state.number, `Som ${i + 1} van 10`);
-        assert.equal(state.progress, `${i} / 10`);
+        assert.equal(state.number, `Som ${i + 1} van ${total}`);
+        assert.equal(state.progress, `${i} / ${total}`);
         assert.equal(state.options.length, 4);
         assert.equal(new Set(state.options).size, 4);
         assert.equal(state.options.filter(value => value === state.table * state.multiplier).length, 1);
@@ -99,26 +99,65 @@ async function main() {
           if (${i === 0}) button.focus();
           button.click();
         })()`);
-        assert.equal(await evaluate("progressLabel.textContent"), `${i + 1} / 10`);
+        assert.equal(await evaluate("progressLabel.textContent"), `${i + 1} / ${total}`);
         assert.equal(await evaluate("[...answers.children].every(button => button.disabled)"), true);
         assert.equal(await evaluate("questionNumber.textContent"), state.number);
         assert.match(await evaluate("feedback.textContent"), /Juist!/);
-        if (i === 2) assert.notEqual(await evaluate("missionStory.textContent"), firstStory);
-        await waitFor(i === 9 ? "!resultCard.hidden" : `questionNumber.textContent === 'Som ${i + 2} van 10'`);
+        if (i === Math.ceil(total * 0.3) - 1) assert.notEqual(await evaluate("missionStory.textContent"), firstStory);
+        await waitFor(i === total - 1 ? "!resultCard.hidden" : `questionNumber.textContent === 'Som ${i + 2} van ${total}'`);
         if (i === 0) assert.equal(await evaluate("document.activeElement === answers.firstElementChild"), true);
       }
       assert.equal(await evaluate("resultCard.hidden"), false);
       assert.equal(await evaluate("questionCard.hidden"), true);
-      assert.match(await evaluate("resultText.textContent"), new RegExp(`${10 - wrongCount} van de 10`));
+      assert.match(await evaluate("resultText.textContent"), new RegExp(`${total - wrongCount} van de ${total}`));
     };
 
     await send('Page.enable');
     await send('Runtime.enable');
     await send('Page.navigate', { url: pathToFileURL(join(__dirname, '..', 'index.html')).href });
-    await waitFor("document.readyState === 'complete' && document.querySelectorAll('.mission').length === 5");
+    await waitFor("document.readyState === 'complete' && document.querySelectorAll('.mission').length === 6");
+    await evaluate("localStorage.setItem('louise_rekenreis_progress_v1', JSON.stringify({'mission-1': 2, 'mission-5': 3})); location.reload()");
+    await waitFor("document.readyState === 'complete' && document.querySelectorAll('.mission').length === 6");
+    assert.match(await evaluate("document.querySelectorAll('.mission-badge')[1].textContent"), /2\/3/);
+    assert.match(await evaluate("document.querySelectorAll('.mission-badge')[5].textContent"), /3\/3/);
+    assert.equal(await evaluate("missionTitle.textContent"), 'Sterrenstart');
+    assert.equal(await evaluate("progressTrack.getAttribute('aria-valuemax')"), '15');
+    assert.match(await evaluate("scoringNote.textContent"), /vanaf 11.*vanaf 14/);
+    assert.equal(await evaluate("new Set(answerOptions({table: 1, multiplier: 1, answer: 1})).size"), 4);
+    const weighted = await evaluate(`(() => {
+      const original = Math.random;
+      let seed = 123456;
+      Math.random = () => { seed = (1664525 * seed + 1013904223) >>> 0; return seed / 4294967296; };
+      try {
+        const items = Array.from({length: 1000}, () => generateQuestions(missions[1])).flat();
+        return { table4: items.filter(item => item.table === 4).length,
+          harder: items.filter(item => item.multiplier >= 6 && item.multiplier <= 9).length };
+      } finally { Math.random = original; }
+    })()`);
+    assert.ok(weighted.table4 > 3500, 'Table 4 should appear more often than in a uniform mix');
+    assert.ok(weighted.harder > 5000, 'Multipliers 6 to 9 should appear more often than in a uniform mix');
+    for (const [correct, stars] of [[10, 1], [11, 2], [13, 2], [14, 3], [15, 3]]) {
+      await evaluate(`firstTryCount = ${correct}; finishMission(false)`);
+      assert.equal(await evaluate("resultStars.getAttribute('aria-label')"), `${stars} van de 3 sterren verdiend`);
+    }
+    await evaluate("delete progress['mission-6']; saveProgress(); startMission(missions[0])");
+    for (let i = 0; i < 100; i++) {
+      const generated = await evaluate("generateQuestions(missions[0]).map(item => [item.table, item.multiplier, item.answer])");
+      assert.equal(generated.length, 15);
+      assert.equal(new Set(generated.map(item => `${item[0]}-${item[1]}`)).size, 15);
+      assert.ok(generated.every(([table, multiplier, answer]) => multiplier >= 1 && multiplier <= 10 && answer === table * multiplier));
+      for (let table = 1; table <= 10; table++) {
+        assert.equal(generated.filter(item => item[0] === table).length, [4, 6, 7, 8, 9].includes(table) ? 2 : 1);
+      }
+    }
+    await playRound(2, 15);
+    assert.equal(await evaluate("resultStars.getAttribute('aria-label')"), '2 van de 3 sterren verdiend');
+    await evaluate("nextMissionButton.click()");
+    assert.equal(await evaluate("missionTitle.textContent"), 'Sokkenmissie');
+    assert.equal(await evaluate("progressTrack.getAttribute('aria-valuemax')"), '10');
     const tableSets = [[2, 3, 4], [5, 10], [6, 7], [8, 9], [6, 7, 8, 9, 10]];
     for (let i = 0; i < tableSets.length; i++) {
-      await evaluate(`document.querySelectorAll('.mission')[${i}].click()`);
+      await evaluate(`document.querySelectorAll('.mission')[${i + 1}].click()`);
       const generated = await evaluate("questions.map(item => [item.table, item.multiplier, item.answer])");
       assert.equal(generated.length, 10);
       assert.equal(new Set(generated.map(item => `${item[0]}-${item[1]}`)).size, 10);
@@ -126,6 +165,9 @@ async function main() {
         tableSets[i].includes(table) && multiplier >= 1 && multiplier <= 10 && answer === table * multiplier));
       assert.equal(await evaluate("document.querySelectorAll('.mission[aria-pressed=true]').length"), 1);
     }
+    await evaluate("finishMission(false)");
+    assert.equal(await evaluate("nextMissionButton.hidden"), true);
+    await evaluate("startMission(missions[5])");
 
     await evaluate(`(() => {
       const button = [...answers.children].find(item => Number(item.textContent) === questions[current].answer);
@@ -135,13 +177,13 @@ async function main() {
     })()`);
     await waitFor("questionNumber.textContent === 'Som 2 van 10'");
     assert.equal(await evaluate("document.activeElement === tableChoice"), true);
-    await evaluate("[...answers.children].find(button => Number(button.textContent) === questions[current].answer).click(); document.querySelectorAll('.mission')[1].click()");
+    await evaluate("[...answers.children].find(button => Number(button.textContent) === questions[current].answer).click(); document.querySelectorAll('.mission')[2].click()");
     await delay(1700);
     assert.equal(await evaluate("missionTitle.textContent"), 'Ballonnenbrigade');
     assert.equal(await evaluate("questionNumber.textContent"), 'Som 1 van 10');
     assert.equal(await evaluate("progressLabel.textContent"), '0 / 10');
 
-    await evaluate("localStorage.setItem('bestTimes', JSON.stringify({1: 45})); document.querySelector('.mission').click()");
+    await evaluate("localStorage.setItem('bestTimes', JSON.stringify({1: 45})); document.querySelectorAll('.mission')[1].click()");
     await playRound(4);
     assert.equal(await evaluate("resultStars.getAttribute('aria-label')"), '1 van de 3 sterren verdiend');
     assert.match(await evaluate("reviewText.textContent"), /Nog eens bekijken/);
@@ -151,10 +193,10 @@ async function main() {
     await evaluate("againButton.click()");
     await playRound(1);
     assert.equal(await evaluate("resultStars.getAttribute('aria-label')"), '3 van de 3 sterren verdiend');
-    assert.match(await evaluate("document.querySelector('.mission-badge').textContent"), /3\/3/);
+    assert.match(await evaluate("document.querySelectorAll('.mission-badge')[1].textContent"), /3\/3/);
     await evaluate("againButton.click()");
     await playRound(4);
-    assert.match(await evaluate("document.querySelector('.mission-badge').textContent"), /3\/3/);
+    assert.match(await evaluate("document.querySelectorAll('.mission-badge')[1].textContent"), /3\/3/);
     await evaluate("nextMissionButton.click()");
     assert.equal(await evaluate("missionTitle.textContent"), 'Ballonnenbrigade');
 
@@ -172,8 +214,8 @@ async function main() {
     assert.match(await evaluate("tableBest.textContent"), /3 van de 3 sterren/);
 
     await evaluate("location.reload()");
-    await waitFor("document.readyState === 'complete' && document.querySelectorAll('.mission').length === 5");
-    assert.match(await evaluate("document.querySelector('.mission-badge').textContent"), /3\/3/);
+    await waitFor("document.readyState === 'complete' && document.querySelectorAll('.mission').length === 6");
+    assert.match(await evaluate("document.querySelectorAll('.mission-badge')[1].textContent"), /3\/3/);
     assert.equal(await evaluate("JSON.parse(localStorage.getItem('bestTimes'))[1]"), 45);
     await evaluate("tableChoice.value = '7'; tableChoice.dispatchEvent(new Event('input'))");
     assert.match(await evaluate("tableBest.textContent"), /3 van de 3 sterren/);
@@ -187,7 +229,7 @@ async function main() {
     await evaluate("localStorage.setItem('louise_rekenreis_progress_v1', '{broken'); location.reload()");
     await waitFor("document.readyState === 'complete' && !document.getElementById('storageMessage').hidden");
     assert.match(await evaluate("storageMessage.textContent"), /voortgang kon niet worden geladen/i);
-    await playRound(0);
+    await playRound(0, 15);
     assert.equal(await evaluate("localStorage.getItem('louise_rekenreis_progress_v1')"), '{broken');
     assert.deepEqual(exceptions, []);
     console.log('Rekenreis: missies, tafels, hints, antwoorden, sterren, opslag en mobiel geslaagd.');
