@@ -88,18 +88,24 @@ async function main() {
         if (i < wrongCount) {
           await evaluate("[...answers.children].find(button => Number(button.textContent) !== questions[current].answer).click()");
           assert.equal(await evaluate("questionNumber.textContent"), state.number);
-          assert.equal(await evaluate("nextButton.hidden"), true);
+          assert.equal(await evaluate("progressLabel.textContent"), state.progress);
           assert.match(await evaluate("feedback.textContent"), /Probeer nog eens/);
           await evaluate("hintButton.click()");
           assert.equal(await evaluate("hint.hidden"), false);
           assert.match(await evaluate("hint.textContent"), /groepje/);
         }
-        await evaluate("[...answers.children].find(button => Number(button.textContent) === questions[current].answer).click()");
+        await evaluate(`(() => {
+          const button = [...answers.children].find(button => Number(button.textContent) === questions[current].answer);
+          if (${i === 0}) button.focus();
+          button.click();
+        })()`);
         assert.equal(await evaluate("progressLabel.textContent"), `${i + 1} / 10`);
         assert.equal(await evaluate("[...answers.children].every(button => button.disabled)"), true);
-        assert.equal(await evaluate("document.activeElement === nextButton"), true);
+        assert.equal(await evaluate("questionNumber.textContent"), state.number);
+        assert.match(await evaluate("feedback.textContent"), /Juist!/);
         if (i === 2) assert.notEqual(await evaluate("missionStory.textContent"), firstStory);
-        await evaluate("nextButton.click()");
+        await waitFor(i === 9 ? "!resultCard.hidden" : `questionNumber.textContent === 'Som ${i + 2} van 10'`);
+        if (i === 0) assert.equal(await evaluate("document.activeElement === answers.firstElementChild"), true);
       }
       assert.equal(await evaluate("resultCard.hidden"), false);
       assert.equal(await evaluate("questionCard.hidden"), true);
@@ -120,6 +126,20 @@ async function main() {
         tableSets[i].includes(table) && multiplier >= 1 && multiplier <= 10 && answer === table * multiplier));
       assert.equal(await evaluate("document.querySelectorAll('.mission[aria-pressed=true]').length"), 1);
     }
+
+    await evaluate(`(() => {
+      const button = [...answers.children].find(item => Number(item.textContent) === questions[current].answer);
+      button.focus();
+      button.click();
+      tableChoice.focus();
+    })()`);
+    await waitFor("questionNumber.textContent === 'Som 2 van 10'");
+    assert.equal(await evaluate("document.activeElement === tableChoice"), true);
+    await evaluate("[...answers.children].find(button => Number(button.textContent) === questions[current].answer).click(); document.querySelectorAll('.mission')[1].click()");
+    await delay(1700);
+    assert.equal(await evaluate("missionTitle.textContent"), 'Ballonnenbrigade');
+    assert.equal(await evaluate("questionNumber.textContent"), 'Som 1 van 10');
+    assert.equal(await evaluate("progressLabel.textContent"), '0 / 10');
 
     await evaluate("localStorage.setItem('bestTimes', JSON.stringify({1: 45})); document.querySelector('.mission').click()");
     await playRound(4);
